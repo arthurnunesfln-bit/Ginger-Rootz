@@ -84,13 +84,16 @@ const pedPago=p=>sum(p.pagamentos||[],x=>num(x.valor));
 const pedDeve=p=>p.status==="cancelado"?0:Math.max(0,pedTotal(p)-pedPago(p));
 const pedAberto=p=>p.status!=="entregue"&&p.status!=="cancelado";
 const pedAtivo=p=>p.status!=="cancelado";
-const consVend=e=>e.status==="recolhido"?Math.max(0,num(e.qtd)-num(e.qtdVolta)):0;
+const modoE=e=>e.modo||"consignado";
+const MONIT=["ponto","revenda"];
+const consVend=e=>e.status==="recolhido"&&modoE(e)==="consignado"?Math.max(0,num(e.qtd)-num(e.qtdVolta)):0;
+const devolvidas=e=>e.status==="recolhido"&&e.acao!=="deixar"?num(e.qtdVolta):0;
 const consDevido=e=>consVend(e)*num(e.precoUnit);
 const consRec=e=>sum(e.recebimentos||[],x=>num(x.valor));
 const consDeve=e=>Math.max(0,consDevido(e)-consRec(e));
 const L=()=>Object.values(S.lotes),P=()=>Object.values(S.pedidos),E=()=>Object.values(S.entregas);
 function saldoLote(id){const l=S.lotes[id];if(!l||l.status!=="pronto")return 0;
-  return num(l.qtd)-sum(E().filter(e=>e.loteId===id),e=>num(e.qtd))-sum(P().filter(pedAtivo).flatMap(pedItens).filter(i=>i.loteId===id),i=>num(i.qtd))}
+  return num(l.qtd)-sum(E().filter(e=>e.loteId===id&&!e.naoBaixa),e=>num(e.qtd))-sum(P().filter(pedAtivo).flatMap(pedItens).filter(i=>i.loteId===id),i=>num(i.qtd))}
 const lotesProntos=pid=>L().filter(l=>l.status==="pronto"&&(!pid||l.produtoId===pid)).sort((a,b)=>String(a.dataValidade).localeCompare(String(b.dataValidade)));
 function estoqueProd(pid){const semLote=sum(P().filter(pedAtivo).flatMap(pedItens).filter(i=>i.produtoId===pid&&!i.loteId),i=>num(i.qtd));
   return sum(lotesProntos(pid).filter(l=>dias(l.dataValidade)>=0),l=>saldoLote(l.id))-semLote}
@@ -99,6 +102,12 @@ function escolheLote(pid,q,ignorePed){const ls=lotesProntos(pid).filter(l=>dias(
 const clienteDeve=cid=>sum(P().filter(p=>p.clienteId===cid),pedDeve)+sum(E().filter(e=>e.clienteId===cid),consDeve);
 const clienteComprou=cid=>sum(P().filter(p=>p.clienteId===cid&&pedAtivo(p)),pedTotal)+sum(E().filter(e=>e.clienteId===cid),consDevido);
 const nomeC=id=>S.clientes[id]?.nome||"Cliente";
+const prateleira=cid=>E().filter(e=>e.clienteId===cid&&e.status!=="recolhido").sort((a,b)=>String(S.lotes[a.loteId]?.dataValidade).localeCompare(String(S.lotes[b.loteId]?.dataValidade)));
+const proxVisita=cid=>prateleira(cid).map(e=>e.trocaEm).filter(Boolean).sort()[0]||"";
+const venceAntes=cid=>{const pv=proxVisita(cid);return prateleira(cid).some(e=>{const v=S.lotes[e.loteId]?.dataValidade;return v&&pv&&v<=pv})};
+function lotesNovos(pid,q){const out=[];let falta=q;
+  for(const l of lotesProntos(pid).filter(l=>dias(l.dataValidade)>=0).reverse()){if(falta<=0)break;const s=saldoLote(l.id);if(s<=0)continue;const t=Math.min(s,falta);out.push({loteId:l.id,q:t});falta-=t}
+  return falta>0?null:out}
 function movimentos(){const m=[];
   P().forEach(p=>(p.pagamentos||[]).forEach(x=>m.push({data:x.data,valor:num(x.valor),tipo:"in",txt:"Pedido · "+nomeC(p.clienteId),sub:x.forma||"",ref:["openP",p.id]})));
   E().forEach(e=>(e.recebimentos||[]).forEach(x=>m.push({data:x.data,valor:num(x.valor),tipo:"in",txt:"Consignado · "+nomeC(e.clienteId),sub:x.forma||"",ref:["openE",e.id]})));
@@ -111,7 +120,7 @@ const insBaixo=()=>Object.values(S.insumos).filter(i=>!i.receitaId&&num(i.minimo
 function agenda(){const a=[],h=hoje();
   P().filter(pedAberto).forEach(p=>a.push({data:p.entregaData||p.data,txt:"Entregar pedido · "+nomeC(p.clienteId),sub:sum(pedItens(p),i=>num(i.qtd))+" garrafas"+(p.entregaHora?" · "+p.entregaHora:""),a:"openP",id:p.id}));
   P().filter(p=>p.status==="entregue"&&pedDeve(p)>0).forEach(p=>a.push({data:p.entregaData||p.data,txt:"Cobrar "+nomeC(p.clienteId),sub:brl(pedDeve(p)),a:"openP",id:p.id}));
-  E().filter(e=>e.status!=="recolhido").forEach(e=>a.push({data:e.trocaEm,txt:"Visitar ponto · "+nomeC(e.clienteId),sub:num(e.qtd)+" na gôndola",a:"openE",id:e.id}));
+  [...new Set(E().filter(e=>e.status!=="recolhido").map(e=>e.clienteId))].forEach(cid=>{const pr=prateleira(cid),v=S.lotes[pr[0]?.loteId]?.dataValidade;a.push({data:proxVisita(cid),txt:"Visitar "+nomeC(cid),sub:sum(pr,e=>num(e.qtd))+" garrafas na prateleira"+(v?" · lote mais antigo vence "+dt(v):"")+(venceAntes(cid)?" · vence antes da visita":""),a:"openVis",id:cid})});
   E().filter(e=>e.status==="recolhido"&&consDeve(e)>0).forEach(e=>a.push({data:e.recolhidoEm,txt:"Receber de "+nomeC(e.clienteId),sub:brl(consDeve(e)),a:"openE",id:e.id}));
   L().filter(l=>l.status==="fermentando").forEach(l=>a.push({data:l.envasePrevisto,txt:"Envasar lote "+l.codigo,sub:nomeP(l.produtoId),a:"openL",id:l.id}));
   L().filter(l=>l.status==="pronto"&&saldoLote(l.id)>0&&dias(l.dataValidade)<=5).forEach(l=>a.push({data:l.dataValidade,txt:"Lote "+l.codigo+" vence",sub:saldoLote(l.id)+" garrafas ainda em estoque",a:"openL",id:l.id}));
@@ -136,9 +145,9 @@ async function seedDb(){flash("Carregando planilha…");
   await put("config","geral",SEED.config);flash("Sincronizado")}
 
 /* ---------- navegação ---------- */
-const TITLES={inicio:"Início",agenda:"Agenda",pedidos:"Pedidos",entregas:"Entregas",producao:"Produzir",lotes:"Lotes",estoque:"Estoque",clientes:"Clientes",consignado:"Consignado",financeiro:"Financeiro",receitas:"Receitas",insumos:"Insumos",precos:"Preços e CMV",fornecedores:"Fornecedores",mais:"Mais"};
+const TITLES={inicio:"Início",agenda:"Agenda",pedidos:"Pedidos",entregas:"Entregas",producao:"Produzir",lotes:"Lotes",estoque:"Estoque",clientes:"Clientes",consignado:"Visitas e trocas",financeiro:"Financeiro",receitas:"Receitas",insumos:"Insumos",precos:"Preços e CMV",fornecedores:"Fornecedores",mais:"Mais"};
 const GROUPS={inicio:["inicio","agenda"],pedidos:["pedidos","entregas"],producao:["producao","lotes","estoque"],clientes:["clientes","consignado"],mais:["mais","financeiro","receitas","insumos","precos","fornecedores"]};
-const SEGS={inicio:[["inicio","Painel"],["agenda","Agenda"]],pedidos:[["pedidos","Pedidos"],["entregas","Entregas"]],producao:[["producao","Calcular"],["lotes","Lotes"],["estoque","Estoque"]],clientes:[["clientes","Clientes"],["consignado","Consignado"]],custos:[["receitas","Receitas"],["insumos","Insumos"],["precos","Preços"]]};
+const SEGS={inicio:[["inicio","Painel"],["agenda","Agenda"]],pedidos:[["pedidos","Pedidos"],["entregas","Entregas"]],producao:[["producao","Calcular"],["lotes","Lotes"],["estoque","Estoque"]],clientes:[["clientes","Clientes"],["consignado","Visitas"]],custos:[["receitas","Receitas"],["insumos","Insumos"],["precos","Preços"]]};
 const seg=g=>`<nav class="seg" style="grid-template-columns:repeat(${SEGS[g].length},minmax(0,1fr))">${SEGS[g].map(([t,l])=>`<a href="#${t}" class="${t===tab?"on":""}">${l}</a>`).join("")}</nav>`;
 let tab="inicio",prod={rid:"r-g400",n:24},q="",finMes=mes(hoje()),pedFiltro="abertos";
 try{const p=JSON.parse(localStorage.getItem("gr-prod"));if(p)prod=p}catch(e){}
@@ -163,7 +172,7 @@ function vInicio(){if(!Object.keys(S.receitas).length)return empty();
   <div class="kpis"><div><small>Vendas no mês</small><b>${brl(vendas)}</b></div><div><small>Recebido no mês</small><b>${brl(rec)}</b></div>
   <div><small>Despesas no mês</small><b>${brl(desp)}</b></div><div><small>Saldo do mês</small><b class="${rec-desp<0?"neg":""}">${brl(rec-desp)}</b></div>
   <div><small>A receber</small><b>${brl(areceber)}</b></div><div><small>Pedidos em aberto</small><b>${abertos.length}${hojeEnt.length?` <i>· ${hojeEnt.length} p/ hoje</i>`:""}</b></div>
-  <div><small>Garrafas em estoque</small><b>${garrafas}</b></div><div><small>Na gôndola dos pontos</small><b>${gondola}</b></div></div></div>
+  <div><small>Garrafas em estoque</small><b>${garrafas}</b></div><div><small>Nas prateleiras dos clientes</small><b>${gondola}</b></div></div></div>
   <div class="fab"><button class="btn hib" data-a="newP">+ Pedido</button><button class="btn alt" data-a="newD">+ Despesa</button><button class="btn alt" data-a="newL">+ Lote</button></div>
   <div class="lbl">Hoje e próximos dias</div>${ag.length?ag.map(agRow).join(""):`<div class="card"><p class="hint" style="margin:0">Nada pendente para os próximos 7 dias.</p></div>`}
   <div class="lbl">Vendas por semana</div><div class="card bars">${wk.map(w=>`<div class="bar"><span>${dt(w.ini).slice(0,5)}</span><i style="width:${(w.v/mx*100).toFixed(1)}%${w.v?"":";opacity:0"}"></i><b class="num">${w.v?brl(w.v):"—"}</b></div>`).join("")}</div>
@@ -221,7 +230,7 @@ function vLotes(){const ls=L().sort((a,b)=>String(b.dataProducao||b.dataInicio).
   <div class="lbl">Envasados</div>${pr.length?pr.map(l=>{const n=dias(l.dataValidade),s=saldoLote(l.id);return `<button class="row-b" data-a="openL" data-id="${esc(l.id)}"><span><b>${esc(l.codigo)}</b><small>${esc(num(l.qtd))} × ${esc(nomeP(l.produtoId))} · envasado ${dt(l.dataProducao)} · ${s>0?esc(s)+" em estoque":"tudo saiu"}</small></span>${bd(s>0?n:99,n<0?"vencido":"vence "+dt(l.dataValidade))}</button>`}).join(""):`<div class="card"><p class="hint" style="margin:0">Nenhum lote envasado ainda.</p></div>`}`}
 
 function vEstoque(){const prods=produtos(),ins=Object.values(S.insumos).filter(i=>!i.receitaId).sort((a,b)=>CLASSES.indexOf(a.classe)-CLASSES.indexOf(b.classe)||String(a.nome).localeCompare(String(b.nome)));
-  return seg("producao")+`<div class="lbl">Garrafas prontas</div><div class="card">${prods.map(p=>{const e=estoqueProd(p.id),g=sum(E().filter(x=>x.status!=="recolhido"&&S.lotes[x.loteId]?.produtoId===p.id),x=>num(x.qtd));return `<div class="li"><span>${esc(p.nome)}<small>${g?g+" na gôndola dos pontos":"&nbsp;"}</small></span><b class="num big2 ${e<0?"neg":""}">${e}</b></div>`}).join("")}</div>
+  return seg("producao")+`<div class="lbl">Garrafas prontas</div><div class="card">${prods.map(p=>{const e=estoqueProd(p.id),g=sum(E().filter(x=>x.status!=="recolhido"&&S.lotes[x.loteId]?.produtoId===p.id),x=>num(x.qtd));return `<div class="li"><span>${esc(p.nome)}<small>${g?g+" nas prateleiras dos clientes":"&nbsp;"}</small></span><b class="num big2 ${e<0?"neg":""}">${e}</b></div>`}).join("")}</div>
   <div class="lbl">Insumos</div><p class="hint" style="margin-top:-4px">Toque para registrar compra ou ajustar. O estoque baixa sozinho quando você começa um lote.</p>
   ${ins.map(i=>{const e=num(i.estoque),m=num(i.minimo),low=m>0&&e<m,set=i.estoque!=null&&i.estoque!=="";return `<button class="row-b" data-a="openEst" data-id="${esc(i.id)}"><span><b>${esc(i.nome)}</b><small>${esc(i.fornecedor||i.classe||"")}${m?" · mínimo "+qtd(m,i.unidade):""}</small></span><span style="text-align:right"><b class="num ${low?"neg":""}">${set?qtd(e,i.unidade):"—"}</b>${low?`<small><span class="bd late">repor</span></small>`:""}</span></button>`}).join("")}`}
 
@@ -230,16 +239,17 @@ function vClientes(){const all=sorted(S.clientes).filter(c=>!q||[c.nome,c.bairro
   (all.length?all.map(c=>{const deve=clienteDeve(c.id),np=P().filter(p=>p.clienteId===c.id&&pedAtivo(p)).length,g=sum(E().filter(e=>e.clienteId===c.id&&e.status!=="recolhido"),e=>num(e.qtd));
     return `<button class="row-b" data-a="openC" data-id="${esc(c.id)}"><span><b>${esc(c.nome)}</b><small>${esc([TIPOS[c.tipo||"cliente"].split(" (")[0],c.bairro].filter(Boolean).join(" · "))}${np?" · "+np+" pedido"+(np>1?"s":""):""}${g?" · "+g+" na gôndola":""}</small></span><span style="text-align:right"><b class="num">${brl(clienteComprou(c.id))}</b>${deve>0?`<small class="neg">deve ${brl(deve)}</small>`:""}</span></button>`}).join(""):`<div class="card"><p class="hint" style="margin:0">${q?"Nenhum cliente com esse nome.":"Nenhum cliente ainda. Cadastre clientes finais, pontos de venda e revendas."}</p></div>`)}
 
-function entRow(e,showCli){const l=S.lotes[e.loteId],n=dias(e.trocaEm),feito=e.status==="recolhido",deve=consDeve(e);
-  return `<button class="row-b" data-a="openE" data-id="${esc(e.id)}"><span><b>${esc(showCli?nomeC(e.clienteId):("Lote "+(l?.codigo||"?")))}</b><small>${esc(num(e.qtd))} × ${esc(nomeP(l?.produtoId))} · lote ${esc(l?.codigo||"?")} · deixado ${dt(e.data)}</small>${deve>0?`<small class="neg">a receber ${brl(deve)}</small>`:""}</span>
-  ${feito?`<span class="bd">${deve>0?"recolhido":"acertado"}</span>`:bd(n,"visita "+quando(n))}</button>`}
-function vConsignado(){const p=E().filter(e=>e.status!=="recolhido").sort((a,b)=>String(a.trocaEm).localeCompare(String(b.trocaEm))),rc=E().filter(e=>consDeve(e)>0);
-  const pontos=sorted(S.clientes).filter(c=>c.tipo==="ponto");
+const ACAO={trocar:"trocadas por lote novo",deixar:"deixadas lá",recolher:"recolhidas"};
+function entRow(e,showCli){const l=S.lotes[e.loteId],feito=e.status==="recolhido",deve=consDeve(e),nv=dias(l?.dataValidade);
+  return `<button class="row-b" data-a="openE" data-id="${esc(e.id)}"><span><b>${esc(showCli?nomeC(e.clienteId):("Lote "+(l?.codigo||"?")))}</b><small>${esc(num(e.qtd))} × ${esc(nomeP(l?.produtoId))} · lote ${esc(l?.codigo||"?")} · ${modoE(e)==="vendido"?"vendido":"consignado"} em ${dt(e.data)}</small>${feito?`<small>sobraram ${esc(num(e.qtdVolta))}${num(e.qtdVolta)?" · "+esc(ACAO[e.acao]||"recolhidas"):""}</small>`:""}${deve>0?`<small class="neg">a receber ${brl(deve)}</small>`:""}</span>
+  ${feito?`<span class="bd">${deve>0?"a receber":"fechado"}</span>`:bd(nv,nv<0?"vencido":"vence "+dt(l?.dataValidade))}</button>`}
+function vConsignado(){const cids=[...new Set(E().filter(e=>e.status!=="recolhido").map(e=>e.clienteId))].sort((x,y)=>String(proxVisita(x)).localeCompare(String(proxVisita(y)))),rc=E().filter(e=>consDeve(e)>0);
+  const tot=sum(E().filter(e=>e.status!=="recolhido"),e=>num(e.qtd));
   return seg("clientes")+`<div class="fab"><button class="btn hib" data-a="newE">Deixar garrafas num ponto</button></div>
-  <div class="kv"><div><small>Na gôndola</small><b>${sum(p,e=>num(e.qtd))} und</b></div><div><small>A receber dos pontos</small><b>${brl(sum(rc,consDeve))}</b></div></div>
-  <div class="lbl">Próximas visitas</div>${p.length?p.map(e=>entRow(e,true)).join(""):`<div class="card"><p class="hint" style="margin:0">Nada na gôndola agora.</p></div>`}
-  ${rc.length?`<div class="lbl">Recolhido, falta receber</div>`+rc.map(e=>entRow(e,true)).join(""):""}
-  <div class="lbl">Pontos de venda (${pontos.length})</div>${pontos.length?pontos.map(c=>`<button class="row-b" data-a="openC" data-id="${esc(c.id)}"><span><b>${esc(c.nome)}</b><small>${esc(c.bairro||c.endereco||"")}${c.precoRepasse?" · repasse "+brl(num(c.precoRepasse))+"/und":""}</small></span></button>`).join(""):`<p class="hint">Cadastre um cliente do tipo "Ponto de venda" para aparecer aqui.</p>`}`}
+  <div class="kv"><div><small>Nas prateleiras</small><b>${tot} und</b></div><div><small>A receber dos pontos</small><b>${brl(sum(rc,consDeve))}</b></div></div>
+  <div class="lbl">Próximas visitas</div>${cids.length?cids.map(cid=>{const pr=prateleira(cid),pv=proxVisita(cid),n=dias(pv),lotes=[...new Set(pr.map(e=>e.loteId))];
+    return `<button class="row-b" data-a="openVis" data-id="${esc(cid)}"><span><b>${esc(nomeC(cid))}</b><small>${sum(pr,e=>num(e.qtd))} garrafas · ${lotes.map(id=>"lote "+(S.lotes[id]?.codigo||"?")+" vence "+dt(S.lotes[id]?.dataValidade)).join(" · ")}</small>${venceAntes(cid)?`<small class="neg">tem lote vencendo antes da visita</small>`:""}</span>${bd(n,"visita "+(isFinite(n)?dtc(pv):"sem data"))}</button>`}).join(""):`<div class="card"><p class="hint" style="margin:0">Nenhuma garrafa nas prateleiras dos clientes agora. Entram aqui as garrafas deixadas em consignado e as entregues em pedidos de pontos de venda e revendas.</p></div>`}
+  ${rc.length?`<div class="lbl">Acerto pendente</div>`+rc.map(e=>entRow(e,true)).join(""):""}`}
 
 function vFinanceiro(){const all=movimentos(),mv=all.filter(x=>mes(x.data)===finMes),ent=sum(mv.filter(x=>x.tipo==="in"),x=>x.valor),sai=sum(mv.filter(x=>x.tipo==="out"),x=>x.valor);
   const cat={};mv.filter(x=>x.tipo==="out").forEach(x=>cat[x.sub||"Outros"]=(cat[x.sub||"Outros"]||0)+x.valor);const mx=Math.max(1,...Object.values(cat));
@@ -337,7 +347,8 @@ function calcP(){const f=$("#fP");if(!f)return;const it=lerItens(f),t=Math.max(0
 function sheetPV(id){const p=S.pedidos[id];if(!p)return close();const c=S.clientes[p.clienteId],t=pedTotal(p),pg=pedPago(p),deve=pedDeve(p),ordem=["novo","pronto","saiu","entregue"];
   open(`<h2>${esc(nomeC(p.clienteId))}</h2><p style="margin:-6px 0 8px">Pedido de ${dt(p.data)} · entrega ${dt(p.entregaData||p.data)}${p.entregaHora?" às "+esc(p.entregaHora):""}</p>
   <div class="steps">${ordem.map((s,i)=>`<button data-a="stP" data-id="${esc(id)}" data-v="${s}" class="${p.status===s?"on":ordem.indexOf(p.status)>i?"done":""}">${ST[s]}</button>`).join("")}</div>
-  <div class="card">${pedItens(p).map(i=>`<div class="li"><span>${esc(num(i.qtd))} × ${esc(nomeP(i.produtoId))}<small>${i.loteId?"lote "+esc(S.lotes[i.loteId]?.codigo||"?"):"sem lote com saldo"}</small></span><span class="num">${brl(num(i.qtd)*num(i.preco))}</span></div>`).join("")}
+  <div class="card">${pedItens(p).map((i,ix)=>{const l=S.lotes[i.loteId],alt=lotesProntos(i.produtoId).filter(x=>x.id===i.loteId||saldoLote(x.id)>=num(i.qtd));return `<div class="li"><span>${esc(num(i.qtd))} × ${esc(nomeP(i.produtoId))}<small>${l?"lote "+esc(l.codigo)+" · vence "+dt(l.dataValidade):`<span class="neg">sem lote com saldo</span>`}</small>
+  ${p.status!=="cancelado"&&alt.length?`<select class="inp" style="margin-top:4px;min-height:38px;font-size:14px" data-plote="${esc(id)}" data-ix="${ix}" aria-label="Lote do item">${l?"":`<option value="">Escolha o lote</option>`}${opts(alt.map(x=>[x.id,`lote ${x.codigo} · vence ${dt(x.dataValidade)} · ${saldoLote(x.id)+(x.id===i.loteId?num(i.qtd):0)} disp.`]),i.loteId)}</select>`:""}</span><span class="num">${brl(num(i.qtd)*num(i.preco))}</span></div>`}).join("")}
   ${num(p.desconto)?`<div class="li"><span>Desconto</span><span class="num">−${brl(num(p.desconto))}</span></div>`:""}<div class="tot"><span>Total</span><span class="num">${brl(t)}</span></div></div>
   <div class="kv"><div><small>Pago</small><b>${brl(pg)}</b></div><div><small>Falta</small><b class="${deve>0?"neg":""}">${brl(deve)}</b></div></div>
   ${(p.pagamentos||[]).map((x,i)=>`<div class="li"><span>${dt(x.data)} · ${esc(x.forma||"")}</span><span class="num">${brl(num(x.valor))} <button class="linkbtn" data-a="rmPg" data-id="${esc(id)}" data-v="${i}">remover</button></span></div>`).join("")}
@@ -386,12 +397,16 @@ function sheetLV(id){const l=S.lotes[id];if(!l)return close();
     <label class="f"><span>Vence em</span><input type="date" name="dataValidade" value="${addD(hoje(),num(S.config.validadeDias)||30)}"></label><button class="btn hib" style="width:100%">Envasei</button></form>
     <div class="acts"><button class="btn alt" data-a="editL" data-id="${esc(id)}">Editar lote</button><button class="btn alt" data-a="close">Fechar</button></div>`)}
   const es=E().filter(e=>e.loteId===id),ps=P().filter(p=>pedAtivo(p)&&pedItens(p).some(i=>i.loteId===id)),s=saldoLote(id),n=dias(l.dataValidade);
+  const agora=es.filter(e=>e.status!=="recolhido"),ond={};agora.forEach(e=>ond[e.clienteId]=(ond[e.clienteId]||0)+num(e.qtd));
+  const vend=sum(ps.flatMap(pedItens).filter(i=>i.loteId===id),i=>num(i.qtd))+sum(es,consVend),dev=sum(es,devolvidas);
   open(`<h2>Lote ${esc(l.codigo)}</h2><p style="margin:-6px 0 6px">${esc(num(l.qtd))} × ${esc(nomeP(l.produtoId))} ${bd(s>0?n:99,n<0?"vencido":"vence "+quando(n))}</p>
   <div class="kv"><div><small>Envasado em</small><b>${dt(l.dataProducao)}</b></div><div><small>Vence em</small><b>${dt(l.dataValidade)}</b></div>
-  <div><small>Saiu</small><b>${esc(num(l.qtd)-s)} und</b></div><div><small>Em estoque</small><b>${esc(s)} und</b></div></div>
+  <div><small>Em estoque</small><b>${esc(s)} und</b></div><div><small>Nas prateleiras agora</small><b>${esc(sum(agora,e=>num(e.qtd)))} und</b></div>
+  <div><small>Vendidas</small><b>${esc(vend)} und</b></div><div><small>Voltaram (trocas/recolhidas)</small><b>${esc(dev)} und</b></div></div>
   ${l.obs?`<p class="hint">${esc(l.obs)}</p>`:""}
+  ${Object.keys(ond).length?`<div class="lbl">Onde está agora</div><div class="card">${Object.entries(ond).map(([cid,q])=>`<button class="li linkrow" data-a="openVis" data-id="${esc(cid)}"><span>${esc(nomeC(cid))}<small>visita ${dtc(proxVisita(cid))}</small></span><b class="num">${q} und</b></button>`).join("")}</div>`:""}
   ${ps.length?`<div class="lbl">Pedidos com este lote</div>`+ps.map(pedRow).join(""):""}
-  ${es.length?`<div class="lbl">Pontos de venda com este lote</div>`+es.map(e=>entRow(e,true)).join(""):""}
+  ${es.filter(e=>e.status==="recolhido").length?`<div class="lbl">Histórico nas prateleiras</div>`+es.filter(e=>e.status==="recolhido").map(e=>entRow(e,true)).join(""):""}
   ${!ps.length&&!es.length?`<p class="hint">Ainda não saiu nenhuma garrafa deste lote.</p>`:""}
   <div class="acts">${s>0?`<button class="btn hib" data-a="newE" data-l="${esc(id)}">Deixar num ponto</button>`:""}<button class="btn alt" data-a="editL" data-id="${esc(id)}">Editar lote</button><button class="btn alt" data-a="close">Fechar</button></div>`)}
 
@@ -407,20 +422,48 @@ function sheetE(pre={}){const cs=sorted(S.clientes).filter(c=>c.tipo==="ponto"||
   <div class="g2"><label class="f"><span>Deixado em</span><input type="date" name="data" required value="${h}"></label><label class="f"><span>Próxima visita</span><input type="date" name="trocaEm" value="${addD(h,num(S.config.trocaDias)||15)}"></label></div>
   <p class="hint neg" id="eMsg"></p>${acts(null,null)}</form>`)}
 function sheetEV(id){const e=S.entregas[id];if(!e)return close();const l=S.lotes[e.loteId],c=S.clientes[e.clienteId],feito=e.status==="recolhido",n=dias(e.trocaEm),deve=consDeve(e);
-  open(`<h2>${esc(nomeC(e.clienteId))}</h2><p style="margin:-6px 0 6px">${esc(num(e.qtd))} × ${esc(nomeP(l?.produtoId))} · lote ${esc(l?.codigo||"?")} · ${brl(num(e.precoUnit))}/und</p>
+  open(`<h2>${esc(nomeC(e.clienteId))}</h2><p style="margin:-6px 0 6px">${esc(num(e.qtd))} × ${esc(nomeP(l?.produtoId))} · lote ${esc(l?.codigo||"?")} · ${modoE(e)==="vendido"?"vendido em pedido":"consignado a "+brl(num(e.precoUnit))+"/und"}</p>
   <div class="kv"><div><small>Deixado em</small><b>${dt(e.data)}</b></div><div><small>${feito?"Recolhido em":"Próxima visita"}</small><b>${dt(feito?e.recolhidoEm:e.trocaEm)}</b></div>
-  <div><small>Lote vence</small><b>${dt(l?.dataValidade)}</b></div><div><small>${feito?"Vendidas":"Situação"}</small><b>${feito?esc(consVend(e))+" und":esc(quando(n))}</b></div></div>
-  ${feito?`<div class="kv"><div><small>Valor das vendidas</small><b>${brl(consDevido(e))}</b></div><div><small>Falta receber</small><b class="${deve>0?"neg":""}">${brl(deve)}</b></div></div>`:""}
+  <div><small>Lote vence</small><b>${dt(l?.dataValidade)}</b></div><div><small>${feito?"Sobraram":"Visita"}</small><b>${feito?esc(num(e.qtdVolta))+" und":esc(quando(n))}</b></div></div>
+  ${feito&&modoE(e)==="consignado"?`<div class="kv"><div><small>Valor das vendidas</small><b>${brl(consDevido(e))}</b></div><div><small>Falta receber</small><b class="${deve>0?"neg":""}">${brl(deve)}</b></div></div>`:""}
   <div class="links">${wa(c,feito?`Olá ${c?.contato||c?.nome||""}! Aqui é da Ginger Rootz. Ficou ${brl(deve)} do acerto das garrafas. Pode ser por Pix?`:`Olá ${c?.contato||c?.nome||""}! Aqui é da Ginger Rootz. Vou passar ${n<=0?"hoje":"no dia "+dt(e.trocaEm)} para ver as garrafas da gôndola, tudo bem?`)}${mapa(c)}</div>
-  ${feito?"":`<form id="fRc" data-id="${esc(id)}"><div class="lbl">Visita: acerto e recolhimento</div><div class="g2">
-  <label class="f"><span>Recolhido em</span><input type="date" name="recolhidoEm" value="${hoje()}"></label><label class="f"><span>Garrafas que voltaram</span><input name="qtdVolta" id="rcVolta" inputmode="numeric" value="0"></label></div>
-  <div class="g2"><label class="f"><span>Recebido agora (R$)</span><input name="recebido" id="rcRec" inputmode="decimal" value="${esc(dec(num(e.qtd)*num(e.precoUnit),2))}"></label><label class="f"><span>Forma</span><select name="forma">${opts(PAGTO.filter(x=>x!=="Fiado").map(x=>[x,x]),"Pix")}</select></label></div>
-  <p class="hint" id="rcMsg">Vendidas: ${esc(num(e.qtd))} × ${brl(num(e.precoUnit))} = ${brl(num(e.qtd)*num(e.precoUnit))}</p>
-  <button class="btn hib" style="width:100%">Registrar visita</button></form>
+  ${e.origemId&&S.entregas[e.origemId]?`<p class="hint">Veio da visita de ${dt(e.data)}${e.troca?", em troca de garrafas do lote "+esc(S.lotes[S.entregas[e.origemId].loteId]?.codigo||"?"):""}.</p>`:""}
+  ${feito&&num(e.qtdVolta)?`<p class="hint">Na visita de ${dt(e.recolhidoEm)} sobraram ${esc(num(e.qtdVolta))}: ${esc(ACAO[e.acao]||"recolhidas")}.</p>`:""}
+  ${feito?"":`<div class="acts"><button class="btn hib" data-a="openVis" data-id="${esc(e.clienteId)}">Fazer a visita em ${esc(nomeC(e.clienteId))}</button></div>
   <form id="fAd" data-id="${esc(id)}"><div class="lbl">Ou só adiar a visita</div><div class="g2"><input type="date" name="trocaEm" class="inp" value="${addD(hoje(),num(S.config.trocaDias)||15)}"><button class="btn alt">Adiar</button></div></form>`}
+
   ${feito&&deve>0?`<form id="fRe" data-id="${esc(id)}"><div class="lbl">Registrar recebimento</div><div class="g2" style="grid-template-columns:repeat(3,minmax(0,1fr))"><label class="f"><span>Valor</span><input name="valor" inputmode="decimal" value="${esc(dec(deve,2))}"></label><label class="f"><span>Forma</span><select name="forma">${opts(PAGTO.filter(x=>x!=="Fiado").map(x=>[x,x]),"Pix")}</select></label><label class="f"><span>Data</span><input type="date" name="data" value="${hoje()}"></label></div><button class="btn hib" style="width:100%">Recebi</button></form>`:""}
   <div class="acts"><button class="btn alt" data-a="close">Fechar</button><button type="button" class="btn alt" data-a="delE" data-id="${esc(id)}">Excluir</button></div>`)}
-function sheetTroca(cid){open(`<h2>Visita registrada</h2><p>Quer deixar garrafas novas na gôndola de ${esc(nomeC(cid))} agora?</p><div class="acts"><button class="btn hib" data-a="newE" data-c="${esc(cid)}">Deixar garrafas</button><button class="btn alt" data-a="close">Agora não</button></div>`)}
+function sheetVis(cid){const c=S.clientes[cid],pr=prateleira(cid),h=hoje(),td=num(S.config.trocaDias)||15;
+  if(!pr.length)return open(`<h2>${esc(nomeC(cid))}</h2><p>Não há garrafas na prateleira deste cliente.</p><div class="acts">${c?.tipo==="ponto"?`<button class="btn hib" data-a="newE" data-c="${esc(cid)}">Deixar garrafas</button>`:""}<button class="btn alt" data-a="close">Fechar</button></div>`);
+  const temCons=pr.some(e=>modoE(e)==="consignado"),prods=[...new Set(pr.map(e=>S.lotes[e.loteId]?.produtoId).filter(Boolean))];
+  open(`<h2>Visita · ${esc(nomeC(cid))}</h2><p class="hint" style="margin-top:-8px">Conte as garrafas que sobraram de cada lote e escolha o que fazer com elas. Em amarelo, os lotes que vencem antes da próxima visita: o app já sugere trocar.</p>
+  <div class="links">${mapa(c)}${wa(c,`Olá ${c?.contato||c?.nome||""}! Aqui é da Ginger Rootz. Estou passando hoje para ver as garrafas, tudo bem?`)}</div>
+  <form id="fVis" data-id="${esc(cid)}">
+  ${pr.map(e=>{const l=S.lotes[e.loteId],nv=dias(l?.dataValidade),def=nv<=td?"trocar":"deixar";return `<div class="card visrow" data-e="${esc(e.id)}">
+    <div class="sh" style="justify-content:space-between;margin-bottom:2px"><b>${esc(nomeP(l?.produtoId))} · lote ${esc(l?.codigo||"?")}</b><span class="bd ${nv<0?"late":nv<=td?"soon":"ok"}">${nv<0?"vencido":"vence "+dt(l?.dataValidade)}</span></div>
+    <div class="hint">${esc(num(e.qtd))} deixadas em ${dt(e.data)} · ${modoE(e)==="vendido"?"vendidas em pedido":"consignado a "+brl(num(e.precoUnit))}</div>
+    <div class="g2" style="margin-top:8px"><label class="f" style="margin:0"><span>Sobraram</span><input name="s_${esc(e.id)}" inputmode="numeric" value="${esc(num(e.qtd))}" data-vis></label>
+    <label class="f" style="margin:0"><span>Com as que sobraram</span><select name="a_${esc(e.id)}" data-vis>${opts([["trocar","Trocar (lote novo)"],["deixar","Deixar lá"],["recolher","Recolher"]],def)}</select></label></div></div>`}).join("")}
+  ${c?.tipo==="ponto"?`<div class="lbl">Repor (garrafas a mais, do lote mais novo)</div><div class="g2">${prods.concat(produtos().map(x=>x.id).filter(x=>!prods.includes(x))).slice(0,4).map(pid=>`<label class="f"><span>${esc(nomeP(pid))}</span><input name="r_${esc(pid)}" inputmode="numeric" placeholder="0" data-vis></label>`).join("")}</div>`:""}
+  ${temCons?`<div class="g2"><label class="f"><span>Recebido agora (R$)</span><input name="rec" id="visRec" inputmode="decimal"></label><label class="f"><span>Forma</span><select name="forma">${opts(PAGTO.filter(x=>x!=="Fiado").map(x=>[x,x]),"Pix")}</select></label></div>`:""}
+  <div class="g2"><label class="f"><span>Data da visita</span><input type="date" name="data" value="${h}"></label><label class="f"><span>Próxima visita</span><input type="date" name="prox" value="${addD(h,td)}"></label></div>
+  <div class="card" id="visMsg" style="background:var(--gold);color:var(--gold-ink)"></div><p class="hint neg" id="visErr"></p>
+  <div class="acts"><button class="btn hib" type="submit">Registrar visita</button><button type="button" class="btn alt" data-a="close">Cancelar</button></div></form>`);calcVis(true)}
+function lerVis(f){const rows=[...f.querySelectorAll(".visrow")].map(r=>{const e=S.entregas[r.dataset.e];const sb=Math.min(num(e.qtd),Math.max(0,Math.round(num(f["s_"+e.id].value))));return{e,sb,a:f["a_"+e.id].value,vend:num(e.qtd)-sb}});
+  const rep={};[...f.querySelectorAll('input[name^="r_"]')].forEach(i=>{const q=Math.round(num(i.value));if(q>0)rep[i.name.slice(2)]=q});return{rows,rep}}
+function planoVis(f){const{rows,rep}=lerVis(f),need={};
+  rows.filter(r=>r.a==="trocar"&&r.sb>0).forEach(r=>{const pid=S.lotes[r.e.loteId]?.produtoId;need[pid]=(need[pid]||0)+r.sb});
+  Object.entries(rep).forEach(([pid,q])=>need[pid]=(need[pid]||0)+q);
+  const aloc={},falta=[];Object.entries(need).forEach(([pid,q])=>{const x=lotesNovos(pid,q);if(x)aloc[pid]=x;else falta.push(`${nomeP(pid)}: precisa de ${q}, tem ${estoqueProd(pid)} em estoque`)});
+  return{rows,rep,aloc,falta}}
+function calcVis(first){const f=$("#fVis");if(!f)return;const{rows,rep,aloc,falta}=planoVis(f);
+  const vendCons=rows.filter(r=>modoE(r.e)==="consignado"),valor=sum(vendCons,r=>r.vend*num(r.e.precoUnit));
+  const ri=$("#visRec");if(ri&&(first||!ri.dataset.touched))ri.value=dec(valor,2);
+  const vv=sum(rows,r=>r.vend),tro=sum(rows.filter(r=>r.a==="trocar"),r=>r.sb),fic=sum(rows.filter(r=>r.a==="deixar"),r=>r.sb),rec=sum(rows.filter(r=>r.a==="recolher"),r=>r.sb),rp=sum(Object.values(rep));
+  const novos=Object.values(aloc).flat().map(x=>`${x.q} do lote ${S.lotes[x.loteId]?.codigo} (vence ${dt(S.lotes[x.loteId]?.dataValidade)})`);
+  $("#visMsg").innerHTML=`<b>Vendidas desde a última visita: ${vv}</b>${vendCons.length?` · acerto ${brl(valor)}`:""}<br>${tro?`Trocar ${tro} por garrafas novas. `:""}${fic?`Ficam ${fic} do mesmo lote. `:""}${rec?`Recolher ${rec}. `:""}${rp?`Repor ${rp} a mais. `:""}${novos.length?`<br>Levar: ${esc(novos.join(" + "))}`:""}`;
+  $("#visErr").textContent=falta.length?"Não há garrafas novas suficientes em estoque. "+falta.join("; "):""}
 
 /* clientes */
 function sheetCV(id){const c=S.clientes[id];if(!c)return close();const ps=P().filter(p=>p.clienteId===id).sort((a,b)=>String(b.data).localeCompare(String(a.data))),es=E().filter(e=>e.clienteId===id).sort((a,b)=>String(b.data).localeCompare(String(a.data)));
@@ -430,9 +473,10 @@ function sheetCV(id){const c=S.clientes[id];if(!c)return close();const ps=P().fi
   ${c.contato||c.telefone?`<p class="hint" style="margin:0">${esc(c.contato||"")} ${esc(c.telefone||"")}</p>`:""}
   <div class="links">${wa(c,`Olá ${c.contato||c.nome}! Aqui é da Ginger Rootz.`)}${mapa(c)}</div>
   ${c.obs?`<p class="hint">${esc(c.obs)}</p>`:""}
-  <div class="kv"><div><small>Comprou (total)</small><b>${brl(clienteComprou(id))}</b></div><div><small>Deve</small><b class="${deve>0?"neg":""}">${brl(deve)}</b></div>${c.tipo==="ponto"?`<div><small>Na gôndola</small><b>${g} und</b></div><div><small>Repasse</small><b>${c.precoRepasse?brl(num(c.precoRepasse)):"—"}</b></div>`:""}</div>
-  <div class="acts" style="margin-top:0"><button class="btn hib" data-a="newP" data-c="${esc(id)}">Novo pedido</button>${c.tipo==="ponto"?`<button class="btn hib" data-a="newE" data-c="${esc(id)}">Deixar garrafas</button>`:""}</div>
-  ${es.length?`<div class="lbl">Consignado</div>`+es.slice(0,12).map(e=>entRow(e,false)).join(""):""}
+  <div class="kv"><div><small>Comprou (total)</small><b>${brl(clienteComprou(id))}</b></div><div><small>Deve</small><b class="${deve>0?"neg":""}">${brl(deve)}</b></div>${MONIT.includes(c.tipo)||g?`<div><small>Na prateleira</small><b>${g} und</b></div>`:""}${c.tipo==="ponto"?`<div><small>Repasse</small><b>${c.precoRepasse?brl(num(c.precoRepasse)):"—"}</b></div>`:""}</div>
+  <div class="acts" style="margin-top:0">${prateleira(id).length?`<button class="btn hib" data-a="openVis" data-id="${esc(id)}">Fazer visita</button>`:""}<button class="btn hib" data-a="newP" data-c="${esc(id)}">Novo pedido</button>${c.tipo==="ponto"?`<button class="btn alt" data-a="newE" data-c="${esc(id)}">Deixar garrafas</button>`:""}</div>
+  ${prateleira(id).length?`<div class="lbl">Na prateleira agora · visita ${dtc(proxVisita(id))}</div>`+prateleira(id).map(e=>entRow(e,false)).join(""):""}
+  ${es.filter(e=>e.status==="recolhido").length?`<div class="lbl">Histórico de visitas</div>`+es.filter(e=>e.status==="recolhido").slice(0,12).map(e=>entRow(e,false)).join(""):""}
   ${ps.length?`<div class="lbl">Pedidos</div>`+ps.slice(0,12).map(pedRow).join(""):""}
   <div class="acts"><button class="btn alt" data-a="editC" data-id="${esc(id)}">Editar cadastro</button><button class="btn alt" data-a="close">Fechar</button></div>`)}
 function sheetC(id,pre={}){const c=id?S.clientes[id]:{id:uid(),nome:"",tipo:pre.tipo||"cliente",contato:"",telefone:"",endereco:"",bairro:"",cidade:"Florianópolis",precoRepasse:"",obs:""};
@@ -505,6 +549,10 @@ function sheetF(id){const f=id?S.fornecedores[id]:{id:uid(),nome:"",contato:"",t
 const keepProd=()=>{try{localStorage.setItem("gr-prod",JSON.stringify(prod))}catch(e){}};
 function setStatus(id,v){const p=S.pedidos[id];if(!p)return;const o={...p,status:v};
   if(v!=="cancelado"&&p.status==="cancelado")o.itens=pedItens(p).map(i=>({...i,loteId:i.loteId||escolheLote(i.produtoId,num(i.qtd))}));
+  const c=S.clientes[p.clienteId],abertas=E().filter(e=>e.pedidoId===id&&e.status!=="recolhido");
+  if(v==="entregue"&&c&&MONIT.includes(c.tipo)&&!E().some(e=>e.pedidoId===id)){const h=hoje();
+    pedItens(o).filter(i=>i.loteId).forEach(i=>put("entregas",uid(),{loteId:i.loteId,clienteId:p.clienteId,qtd:num(i.qtd),precoUnit:num(i.preco),modo:"vendido",naoBaixa:true,pedidoId:id,data:h,trocaEm:addD(h,num(S.config.trocaDias)||15),status:"gondola",recebimentos:[]}))}
+  if(v!=="entregue"&&p.status==="entregue")abertas.forEach(e=>del("entregas",e.id));
   put("pedidos",id,o)}
 document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a,id=b.dataset.id;
   const M={inc:()=>{prod.n=Math.max(0,num(prod.n)+1);keepProd();render()},dec:()=>{prod.n=Math.max(0,num(prod.n)-1);keepProd();render()},pre:()=>{prod.n=+b.dataset.v;keepProd();render()},
@@ -518,7 +566,7 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(!b
   newD:()=>sheetD(null),openD:()=>sheetD(id),delD:()=>confirmDel(b,()=>del("despesas",id)),
   newR2:()=>sheetR2(null),openR2:()=>sheetR2(id),delR2:()=>confirmDel(b,()=>del("lembretes",id)),
   newL:()=>sheetL(null,b.dataset.p?{produtoId:b.dataset.p,qtd:b.dataset.n}:{}),openL:()=>sheetLV(id),editL:()=>sheetL(id),delL:()=>confirmDel(b,()=>del("lotes",id)),
-  newE:()=>sheetE({loteId:b.dataset.l,clienteId:b.dataset.c}),openE:()=>sheetEV(id),delE:()=>confirmDel(b,()=>del("entregas",id)),
+  newE:()=>sheetE({loteId:b.dataset.l,clienteId:b.dataset.c}),openE:()=>sheetEV(id),openVis:()=>sheetVis(id),delE:()=>confirmDel(b,()=>del("entregas",id)),
   newC:()=>sheetC(null,{tipo:b.dataset.tipo,back:b.dataset.back}),openC:()=>sheetCV(id),editC:()=>sheetC(id),delC:()=>confirmDel(b,()=>del("clientes",id)),
   openEst:()=>sheetEst(id),
   openRc:()=>sheetRc(id),editRc:()=>sheetRcE(id),newRc:()=>sheetRcE(null),delRc:()=>confirmDel(b,()=>del("receitas",id)),
@@ -533,9 +581,15 @@ document.addEventListener("input",e=>{const t=e.target;
   if(t.id==="q"){q=t.value;render()}
   else if(t.id==="pn"){prod.n=Math.max(0,Math.round(num(t.value)));keepProd();render()}
   else if(t.closest("#fP"))calcP();
+  else if(t.id==="visRec")t.dataset.touched="1";
+  else if(t.closest("#fVis"))calcVis();
   else if(t.id==="rcVolta"){const f=t.form,eid=f.dataset.id,en=S.entregas[eid],v=Math.max(0,num(en.qtd)-Math.round(num(t.value)));$("#rcRec").value=dec(v*num(en.precoUnit),2);$("#rcMsg").textContent=`Vendidas: ${v} × ${brl(num(en.precoUnit))} = ${brl(v*num(en.precoUnit))}`}});
 document.addEventListener("change",e=>{const t=e.target;
   if(t.id==="psel"){prod.rid=t.value;keepProd();render()}
+  else if(t.closest("#fVis"))calcVis();
+  else if(t.dataset.plote){const pid=t.dataset.plote,ix=+t.dataset.ix,p=S.pedidos[pid];if(!p||!t.value)return;const its=pedItens(p).map((i,k)=>k===ix?{...i,loteId:t.value}:i);
+    E().filter(e=>e.pedidoId===pid&&e.status!=="recolhido"&&e.loteId===pedItens(p)[ix].loteId).forEach(e=>put("entregas",e.id,{...e,loteId:t.value}));
+    put("pedidos",pid,{...p,itens:its});sheetPV(pid)}
   else if(t.id==="lSt")lotShow();else if(t.id==="cTipo")cliShow();
   else if(t.id==="eCli"){const c=S.clientes[t.value];if(c&&c.precoRepasse)$("#ePr").value=dec(num(c.precoRepasse),2)}
   else if(t.closest("#fP")){if(t.tagName==="SELECT"&&t.closest(".ir3")){const pi=t.closest(".ir3").querySelectorAll("input")[1];pi.value=dec(num(S.receitas[t.value]?.precoVenda),2)}calcP()}
@@ -562,7 +616,20 @@ document.addEventListener("submit",e=>{e.preventDefault();const f=e.target,d=Obj
     put("entregas",id,{loteId:d.loteId,clienteId:d.clienteId,qtd:n,precoUnit:num(d.precoUnit),data:d.data,trocaEm:d.trocaEm||addD(d.data,num(S.config.trocaDias)||15),status:"gondola",recebimentos:[]});
     const c=S.clientes[d.clienteId];if(c&&!num(c.precoRepasse)&&num(d.precoUnit))put("clientes",c.id,{...c,precoRepasse:num(d.precoUnit)});close();location.hash="consignado"},
   fRc:()=>{const en=S.entregas[id],volta=Math.min(num(en.qtd),Math.max(0,Math.round(num(d.qtdVolta)))),rec=num(d.recebido);
-    put("entregas",id,{...en,status:"recolhido",recolhidoEm:d.recolhidoEm||hoje(),qtdVolta:volta,recebimentos:[...(en.recebimentos||[]),...(rec>0?[{valor:rec,forma:d.forma,data:d.recolhidoEm||hoje()}]:[])]});sheetTroca(en.clienteId)},
+    put("entregas",id,{...en,status:"recolhido",recolhidoEm:d.recolhidoEm||hoje(),qtdVolta:volta,recebimentos:[...(en.recebimentos||[]),...(rec>0?[{valor:rec,forma:d.forma,data:d.recolhidoEm||hoje()}]:[])]});close()},
+  fVis:()=>{const cid=id,{rows,rep,aloc,falta}=planoVis(f),err=$("#visErr");if(falta.length){err.textContent="Não há garrafas novas suficientes em estoque. "+falta.join("; ");return}
+    const data=d.data||hoje(),prox=d.prox||addD(data,num(S.config.trocaDias)||15),c=S.clientes[cid],vid=uid();let rec=num(d.rec);
+    const pool={};Object.entries(aloc).forEach(([pid,x])=>pool[pid]=x.map(y=>({...y})));
+    const take=(pid,q)=>{const out=[];let f2=q;for(const y of pool[pid]||[]){if(f2<=0)break;const t=Math.min(y.q,f2);if(t>0){out.push({loteId:y.loteId,q:t});y.q-=t;f2-=t}}return out};
+    const base={clienteId:cid,data,trocaEm:prox,status:"gondola",recebimentos:[],visita:vid};
+    rows.forEach(r=>{const e=r.e,pid=S.lotes[e.loteId]?.produtoId,o={...e,status:"recolhido",recolhidoEm:data,qtdVolta:r.sb,acao:r.sb?r.a:"",visita:vid};
+      if(modoE(e)==="consignado"&&rec>0){const dv=Math.max(0,r.vend*num(e.precoUnit)-consRec(e)),pg=Math.min(rec,dv);if(pg>0){o.recebimentos=[...(e.recebimentos||[]),{valor:+pg.toFixed(2),forma:d.forma,data}];rec-=pg}}
+      put("entregas",e.id,o);
+      if(r.sb>0&&r.a==="deixar")put("entregas",uid(),{...base,loteId:e.loteId,qtd:r.sb,modo:modoE(e),precoUnit:num(e.precoUnit),naoBaixa:true,origemId:e.id,pedidoOrigem:e.pedidoId||e.pedidoOrigem||null});
+      if(r.sb>0&&r.a==="trocar")take(pid,r.sb).forEach(x=>put("entregas",uid(),{...base,loteId:x.loteId,qtd:x.q,modo:modoE(e),precoUnit:num(e.precoUnit),troca:true,origemId:e.id,pedidoOrigem:e.pedidoId||e.pedidoOrigem||null}))});
+    if(rec>0.005){const last=rows.map(r=>r.e).filter(e=>modoE(e)==="consignado").pop();if(last){const cur=S.entregas[last.id];put("entregas",last.id,{...cur,recebimentos:[...(cur.recebimentos||[]),{valor:+rec.toFixed(2),forma:d.forma,data}]})}}
+    Object.entries(rep).forEach(([pid,q])=>take(pid,q).forEach(x=>put("entregas",uid(),{...base,loteId:x.loteId,qtd:x.q,modo:"consignado",precoUnit:num(c?.precoRepasse)||num(S.receitas[pid]?.precoVenda)})));
+    sheetCV(cid)},
   fAd:()=>{const en=S.entregas[id];put("entregas",id,{...en,trocaEm:d.trocaEm});close()},
   fRe:()=>{const en=S.entregas[id],v=num(d.valor);if(v<=0)return;put("entregas",id,{...en,recebimentos:[...(en.recebimentos||[]),{valor:v,forma:d.forma,data:d.data||hoje()}]});sheetEV(id)},
   fC:()=>{put("clientes",id,{nome:T(d.nome),tipo:d.tipo,contato:T(d.contato),telefone:T(d.telefone),endereco:T(d.endereco),bairro:T(d.bairro),cidade:T(d.cidade),precoRepasse:num(d.precoRepasse),obs:T(d.obs)});
