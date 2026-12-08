@@ -1,6 +1,6 @@
 window.FIREBASE_CONFIG = {
   apiKey: "AIzaSyDCedqT18FMQA9MLxZlRd7JclGnuVRHlH4",
-  authDomain: "ginger-rootz.firebaseapp.com",
+  authDomain: "ginger-rootz.vercel.app",
   projectId: "ginger-rootz",
   storageBucket: "ginger-rootz.firebasestorage.app",
   messagingSenderId: "1041444589205",
