@@ -25,7 +25,7 @@ receitas:[
 {id:"r-g400",nome:"Ginger 400 ml",tipo:"produto",rendimento:0.4,porcao:0.4,seguranca:5,precoVenda:13,vendaMensal:400,itens:[{insumoId:"bebida-ginger",qtd:0.4},{insumoId:"rotulo",qtd:1},{insumoId:"garrafa400",qtd:1},{insumoId:"tampa400",qtd:1}]}],
 config:{markup:2,reserva:5,margem:30,validadeDias:30,trocaDias:15}};
 
-SEED.config={markup:2,reserva:5,margem:30,validadeDias:30,trocaDias:15,envaseDias:7};
+SEED.config={markup:2,reserva:5,margem:30,validadeDias:30,trocaDias:15,envaseDias:7,carbonatacaoDias:4};
 const COLS=["insumos","receitas","fornecedores","config","lotes","clientes","entregas","pedidos","despesas","lembretes"];
 const S={config:{...SEED.config}};COLS.forEach(c=>{if(c!=="config")S[c]={}});
 let user=null,unsubs=[],authErr="",seeding=false;
@@ -123,6 +123,7 @@ function agenda(){const a=[],h=hoje();
   [...new Set(E().filter(e=>e.status!=="recolhido").map(e=>e.clienteId))].forEach(cid=>{const pr=prateleira(cid),v=S.lotes[pr[0]?.loteId]?.dataValidade;a.push({data:proxVisita(cid),txt:"Visitar "+nomeC(cid),sub:sum(pr,e=>num(e.qtd))+" garrafas na prateleira"+(v?" · lote mais antigo vence "+dt(v):"")+(venceAntes(cid)?" · vence antes da visita":""),a:"openVis",id:cid})});
   E().filter(e=>e.status==="recolhido"&&consDeve(e)>0).forEach(e=>a.push({data:e.recolhidoEm,txt:"Receber de "+nomeC(e.clienteId),sub:brl(consDeve(e)),a:"openE",id:e.id}));
   L().filter(l=>l.status==="fermentando").forEach(l=>a.push({data:l.envasePrevisto,txt:"Envasar lote "+l.codigo,sub:nomeP(l.produtoId),a:"openL",id:l.id}));
+  L().filter(l=>l.status==="carbonatando").forEach(l=>a.push({data:l.prontoEm,txt:"Levar lote "+l.codigo+" para a geladeira",sub:num(l.qtd)+" × "+nomeP(l.produtoId)+" · confira se as garrafas estão duras",a:"openL",id:l.id}));
   L().filter(l=>l.status==="pronto"&&saldoLote(l.id)>0&&dias(l.dataValidade)<=5).forEach(l=>a.push({data:l.dataValidade,txt:"Lote "+l.codigo+" vence",sub:saldoLote(l.id)+" garrafas ainda em estoque",a:"openL",id:l.id}));
   insBaixo().forEach(i=>a.push({data:h,txt:"Comprar "+i.nome,sub:"estoque "+qtd(num(i.estoque),i.unidade)+" · mínimo "+qtd(num(i.minimo),i.unidade),a:"openI",id:i.id}));
   Object.values(S.lembretes).filter(r=>!r.feito).forEach(r=>a.push({data:r.data,txt:r.texto,sub:"lembrete",a:"openR2",id:r.id}));
@@ -224,13 +225,14 @@ function vProducao(){const prods=produtos();if(!prods.length)return seg("produca
     <p class="hint">Custo só de insumos, sem a margem de segurança de 5% das fichas técnicas.</p>`;
   return h}
 
-function vLotes(){const ls=L().sort((a,b)=>String(b.dataProducao||b.dataInicio).localeCompare(String(a.dataProducao||a.dataInicio))),fer=ls.filter(l=>l.status==="fermentando"),pr=ls.filter(l=>l.status==="pronto");
+function vLotes(){const ls=L().sort((a,b)=>String(b.dataProducao||b.dataInicio).localeCompare(String(a.dataProducao||a.dataInicio))),fer=ls.filter(l=>l.status==="fermentando"),car=ls.filter(l=>l.status==="carbonatando"),pr=ls.filter(l=>l.status==="pronto");
   return seg("producao")+`<div class="fab"><button class="btn hib" data-a="newL">+ Novo lote</button></div>
   <div class="lbl">Fermentando (${fer.length})</div>${fer.length?fer.map(l=>{const n=dias(l.envasePrevisto);return `<button class="row-b" data-a="openL" data-id="${esc(l.id)}"><span><b>${esc(l.codigo)}</b><small>${esc(nomeP(l.produtoId))} · ~${esc(num(l.previsao))} garrafas · começou ${dt(l.dataInicio)}</small></span>${bd(n,"envasar "+dtc(l.envasePrevisto))}</button>`}).join(""):`<div class="card"><p class="hint" style="margin:0">Nenhum lote fermentando.</p></div>`}
-  <div class="lbl">Envasados</div>${pr.length?pr.map(l=>{const n=dias(l.dataValidade),s=saldoLote(l.id);return `<button class="row-b" data-a="openL" data-id="${esc(l.id)}"><span><b>${esc(l.codigo)}</b><small>${esc(num(l.qtd))} × ${esc(nomeP(l.produtoId))} · envasado ${dt(l.dataProducao)} · ${s>0?esc(s)+" em estoque":"tudo saiu"}</small></span>${bd(s>0?n:99,n<0?"vencido":"vence "+dt(l.dataValidade))}</button>`}).join(""):`<div class="card"><p class="hint" style="margin:0">Nenhum lote envasado ainda.</p></div>`}`}
+  <div class="lbl">Carbonatando, fora da geladeira (${car.length})</div>${car.length?car.map(l=>{const n=dias(l.prontoEm);return `<button class="row-b" data-a="openL" data-id="${esc(l.id)}"><span><b>${esc(l.codigo)}</b><small>${esc(num(l.qtd))} × ${esc(nomeP(l.produtoId))} · envasado ${dt(l.dataProducao)}</small></span>${bd(n,"geladeira "+dtc(l.prontoEm))}</button>`}).join(""):`<div class="card"><p class="hint" style="margin:0">Nenhum lote carbonatando.</p></div>`}
+  <div class="lbl">Prontos, na geladeira</div>${pr.length?pr.map(l=>{const n=dias(l.dataValidade),s=saldoLote(l.id);return `<button class="row-b" data-a="openL" data-id="${esc(l.id)}"><span><b>${esc(l.codigo)}</b><small>${esc(num(l.qtd))} × ${esc(nomeP(l.produtoId))} · envasado ${dt(l.dataProducao)} · ${s>0?esc(s)+" em estoque":"tudo saiu"}</small></span>${bd(s>0?n:99,n<0?"vencido":"vence "+dt(l.dataValidade))}</button>`}).join(""):`<div class="card"><p class="hint" style="margin:0">Nenhum lote pronto ainda.</p></div>`}`}
 
 function vEstoque(){const prods=produtos(),ins=Object.values(S.insumos).filter(i=>!i.receitaId).sort((a,b)=>CLASSES.indexOf(a.classe)-CLASSES.indexOf(b.classe)||String(a.nome).localeCompare(String(b.nome)));
-  return seg("producao")+`<div class="lbl">Garrafas prontas</div><div class="card">${prods.map(p=>{const e=estoqueProd(p.id),g=sum(E().filter(x=>x.status!=="recolhido"&&S.lotes[x.loteId]?.produtoId===p.id),x=>num(x.qtd));return `<div class="li"><span>${esc(p.nome)}<small>${g?g+" nas prateleiras dos clientes":"&nbsp;"}</small></span><b class="num big2 ${e<0?"neg":""}">${e}</b></div>`}).join("")}</div>
+  return seg("producao")+`<div class="lbl">Garrafas prontas</div><div class="card">${prods.map(p=>{const e=estoqueProd(p.id),g=sum(E().filter(x=>x.status!=="recolhido"&&S.lotes[x.loteId]?.produtoId===p.id),x=>num(x.qtd));const cb=sum(L().filter(l=>l.status==="carbonatando"&&l.produtoId===p.id),l=>num(l.qtd));return `<div class="li"><span>${esc(p.nome)}<small>${[g?g+" nas prateleiras dos clientes":"",cb?cb+" carbonatando":""].filter(Boolean).join(" · ")||"&nbsp;"}</small></span><b class="num big2 ${e<0?"neg":""}">${e}</b></div>`}).join("")}</div>
   <div class="lbl">Insumos</div><p class="hint" style="margin-top:-4px">Toque para registrar compra ou ajustar. O estoque baixa sozinho quando você começa um lote.</p>
   ${ins.map(i=>{const e=num(i.estoque),m=num(i.minimo),low=m>0&&e<m,set=i.estoque!=null&&i.estoque!=="";return `<button class="row-b" data-a="openEst" data-id="${esc(i.id)}"><span><b>${esc(i.nome)}</b><small>${esc(i.fornecedor||i.classe||"")}${m?" · mínimo "+qtd(m,i.unidade):""}</small></span><span style="text-align:right"><b class="num ${low?"neg":""}">${set?qtd(e,i.unidade):"—"}</b>${low?`<small><span class="bd late">repor</span></small>`:""}</span></button>`}).join("")}`}
 
@@ -265,10 +267,11 @@ function vFinanceiro(){const all=movimentos(),mv=all.filter(x=>mes(x.data)===fin
 
 function vMais(){const t=[["financeiro","Financeiro","Entradas, despesas, saldo e CMV"],["receitas","Receitas e custos","Fichas técnicas, insumos, preço e CMV"],["fornecedores","Fornecedores","Contatos e pedido mínimo"]];
   return `<div class="tiles">${t.map(([h,a,b])=>`<a class="tile" href="#${h}"><b>${a}</b><small>${b}</small></a>`).join("")}</div>
-  <div class="card"><h3 style="margin-bottom:10px">Prazos</h3><div class="g2" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+  <div class="card"><h3 style="margin-bottom:10px">Prazos</h3><div class="g2">
   <label class="f"><span>Validade (dias)</span><input inputmode="numeric" data-k="validadeDias" value="${esc(num(S.config.validadeDias))}"></label>
   <label class="f"><span>Visita ao ponto (dias)</span><input inputmode="numeric" data-k="trocaDias" value="${esc(num(S.config.trocaDias))}"></label>
-  <label class="f"><span>Fermentação (dias)</span><input inputmode="numeric" data-k="envaseDias" value="${esc(num(S.config.envaseDias))}"></label></div>
+  <label class="f"><span>Fermentação (dias)</span><input inputmode="numeric" data-k="envaseDias" value="${esc(num(S.config.envaseDias))}"></label>
+  <label class="f"><span>Carbonatação (dias)</span><input inputmode="numeric" data-k="carbonatacaoDias" value="${esc(num(S.config.carbonatacaoDias)||4)}"></label></div>
   <p class="hint" style="margin:0">Usados para sugerir datas; dá para mudar em cada lote ou visita.</p></div>
   <div class="card"><h3 style="margin-bottom:6px">Conta</h3><p style="margin:0 0 10px">${user?"Conectada como <b>"+esc(user.email||"")+"</b>":local?"Dados salvos só neste aparelho.":"Dados sincronizados."}</p>${user?`<button class="btn alt" data-a="logout">Sair</button>`:""}</div>`}
 
@@ -380,21 +383,28 @@ function sheetL(id,pre={}){const h=hoje(),doDia=L().filter(l=>(l.dataInicio||l.d
   const temEst=Object.values(S.insumos).some(i=>i.estoque!=null&&i.estoque!=="");
   open(`<h2>${id?"Editar lote":"Novo lote"}</h2><form id="fL" data-id="${esc(l.id)}">
   <div class="g2"><label class="f"><span>Código</span><input name="codigo" required value="${esc(l.codigo)}"></label><label class="f"><span>Produto</span><select name="produtoId">${prodOpts(l.produtoId)}</select></label></div>
-  <label class="f"><span>Situação</span><select name="status" id="lSt">${opts([["fermentando","Fermentando (ainda não envasou)"],["pronto","Já envasado"]],l.status)}</select></label>
+  <label class="f"><span>Situação</span><select name="status" id="lSt">${opts([["fermentando","Fermentando (ainda não envasou)"],["carbonatando","Envasado, carbonatando (fora da geladeira)"],["pronto","Pronto, na geladeira"]],l.status)}</select></label>
   <div data-show="fermentando"><div class="g2"><label class="f"><span>Começou em</span><input type="date" name="dataInicio" value="${esc(l.dataInicio)}"></label><label class="f"><span>Envase previsto</span><input type="date" name="envasePrevisto" value="${esc(l.envasePrevisto)}"></label></div>
   <label class="f"><span>Previsão de garrafas</span><input name="previsao" inputmode="numeric" value="${esc(l.previsao)}"></label></div>
-  <div data-show="pronto"><div class="g2"><label class="f"><span>Garrafas envasadas</span><input name="qtd" inputmode="numeric" value="${esc(l.qtd)}"></label><label class="f"><span>Envasado em</span><input type="date" name="dataProducao" value="${esc(l.dataProducao||h)}"></label></div>
+  <div data-show="pronto carbonatando"><div class="g2"><label class="f"><span>Garrafas envasadas</span><input name="qtd" inputmode="numeric" value="${esc(l.qtd)}"></label><label class="f"><span>Envasado em</span><input type="date" name="dataProducao" value="${esc(l.dataProducao||h)}"></label></div>
   <label class="f"><span>Vence em (vazio = ${esc(num(S.config.validadeDias))} dias)</span><input type="date" name="dataValidade" value="${esc(l.dataValidade)}"></label></div>
   ${!id?`<label class="chk"><input type="checkbox" name="baixa"${temEst?" checked":""}> Dar baixa nos insumos usados (só nos que têm estoque contado)</label>`:""}
   <label class="f"><span>Observação</span><textarea name="obs" rows="2">${esc(l.obs)}</textarea></label>${acts("delL",id)}</form>`);lotShow()}
-function lotShow(){const s=$("#lSt");if(!s)return;sh.querySelectorAll("[data-show]").forEach(d=>d.hidden=d.dataset.show!==s.value)}
+function lotShow(){const s=$("#lSt");if(!s)return;sh.querySelectorAll("[data-show]").forEach(d=>d.hidden=!d.dataset.show.split(" ").includes(s.value))}
 function sheetLV(id){const l=S.lotes[id];if(!l)return close();
   if(l.status==="fermentando"){const n=dias(l.envasePrevisto);
     return open(`<h2>Lote ${esc(l.codigo)}</h2><p style="margin:-6px 0 6px">${esc(nomeP(l.produtoId))} · fermentando ${bd(n,"envasar "+quando(n))}</p>
     <div class="kv"><div><small>Começou</small><b>${dt(l.dataInicio)}</b></div><div><small>Envase previsto</small><b>${dt(l.envasePrevisto)}</b></div></div>
     ${l.baixa?`<p class="hint">Insumos já baixados do estoque na criação.</p>`:""}${l.obs?`<p class="hint">${esc(l.obs)}</p>`:""}
     <form id="fEnv" data-id="${esc(id)}"><div class="lbl">Envasar</div><div class="g2"><label class="f"><span>Garrafas</span><input name="qtd" inputmode="numeric" value="${esc(l.previsao||"")}" required></label><label class="f"><span>Envasado em</span><input type="date" name="dataProducao" value="${hoje()}"></label></div>
-    <label class="f"><span>Vence em</span><input type="date" name="dataValidade" value="${addD(hoje(),num(S.config.validadeDias)||30)}"></label><button class="btn hib" style="width:100%">Envasei</button></form>
+    <label class="f"><span>Vence em</span><input type="date" name="dataValidade" value="${addD(hoje(),num(S.config.validadeDias)||30)}"></label><p class="hint">Depois de envasado, o lote fica ${esc(num(S.config.carbonatacaoDias)||4)} dias carbonatando fora da geladeira antes de liberar para venda.</p><button class="btn hib" style="width:100%">Envasei</button></form>
+    <div class="acts"><button class="btn alt" data-a="editL" data-id="${esc(id)}">Editar lote</button><button class="btn alt" data-a="close">Fechar</button></div>`)}
+  if(l.status==="carbonatando"){const n=dias(l.prontoEm);
+    return open(`<h2>Lote ${esc(l.codigo)}</h2><p style="margin:-6px 0 6px">${esc(num(l.qtd))} × ${esc(nomeP(l.produtoId))} · carbonatando ${bd(n,"geladeira "+quando(n))}</p>
+    <div class="kv"><div><small>Envasado em</small><b>${dt(l.dataProducao)}</b></div><div><small>Pronto para a geladeira</small><b>${dt(l.prontoEm)}</b></div><div><small>Vence em</small><b>${dt(l.dataValidade)}</b></div><div><small>Disponível para venda</small><b>só depois</b></div></div>
+    ${l.obs?`<p class="hint">${esc(l.obs)}</p>`:""}
+    <form id="fGel" data-id="${esc(id)}"><div class="lbl">Carbonatou?</div><p class="hint" style="margin-top:-4px">Quando as garrafas estiverem duras (com gás), leve para a geladeira e marque aqui. Aí o lote fica disponível para pedidos e pontos de venda.</p>
+    <label class="f"><span>Foi para a geladeira em</span><input type="date" name="data" value="${hoje()}"></label><button class="btn hib" style="width:100%">Foi para a geladeira</button></form>
     <div class="acts"><button class="btn alt" data-a="editL" data-id="${esc(id)}">Editar lote</button><button class="btn alt" data-a="close">Fechar</button></div>`)}
   const es=E().filter(e=>e.loteId===id),ps=P().filter(p=>pedAtivo(p)&&pedItens(p).some(i=>i.loteId===id)),s=saldoLote(id),n=dias(l.dataValidade);
   const agora=es.filter(e=>e.status!=="recolhido"),ond={};agora.forEach(e=>ond[e.clienteId]=(ond[e.clienteId]||0)+num(e.qtd));
@@ -607,11 +617,12 @@ document.addEventListener("submit",e=>{e.preventDefault();const f=e.target,d=Obj
   fD:()=>{const old=S.despesas[id]||{};put("despesas",id,{...old,descricao:T(d.descricao),valor:num(d.valor),data:d.data||hoje(),categoria:d.categoria,pagamento:d.pagamento,fornecedor:T(d.fornecedor)});close()},
   fR2:()=>{put("lembretes",id,{texto:T(d.texto),data:d.data,feito:!!d.feito});close()},
   fL:()=>{const old=S.lotes[id],st=d.status,o={...(old||{}),codigo:T(d.codigo),produtoId:d.produtoId,status:st,obs:T(d.obs),dataInicio:d.dataInicio||old?.dataInicio||hoje(),envasePrevisto:d.envasePrevisto,previsao:Math.round(num(d.previsao))};
-    if(st==="pronto"){o.qtd=Math.round(num(d.qtd));if(o.qtd<=0){alertIn(f,"Informe quantas garrafas foram envasadas.");return}o.dataProducao=d.dataProducao||hoje();o.dataValidade=d.dataValidade||addD(o.dataProducao,num(S.config.validadeDias)||30)}
+    if(st==="pronto"||st==="carbonatando"){o.qtd=Math.round(num(d.qtd));if(o.qtd<=0){alertIn(f,"Informe quantas garrafas foram envasadas.");return}o.dataProducao=d.dataProducao||hoje();o.dataValidade=d.dataValidade||addD(o.dataProducao,num(S.config.validadeDias)||30);if(st==="carbonatando")o.prontoEm=old?.prontoEm||addD(o.dataProducao,num(S.config.carbonatacaoDias)||4);else if(!o.geladeiraEm)o.geladeiraEm=o.dataProducao}
     else if(!o.previsao){alertIn(f,"Informe a previsão de garrafas.");return}
-    if(!old&&d.baixa){const n=st==="pronto"?o.qtd:o.previsao,{acc}=necessidade(o.produtoId,n);o.baixa=acc;Object.entries(acc).forEach(([iid,qq])=>{const i=S.insumos[iid];if(i&&i.estoque!=null&&i.estoque!=="")put("insumos",iid,{...i,estoque:+(num(i.estoque)-qq).toFixed(4)})})}
+    if(!old&&d.baixa){const n=st!=="fermentando"?o.qtd:o.previsao,{acc}=necessidade(o.produtoId,n);o.baixa=acc;Object.entries(acc).forEach(([iid,qq])=>{const i=S.insumos[iid];if(i&&i.estoque!=null&&i.estoque!=="")put("insumos",iid,{...i,estoque:+(num(i.estoque)-qq).toFixed(4)})})}
     put("lotes",id,o);sheetLV(id)},
-  fEnv:()=>{const l=S.lotes[id],n=Math.round(num(d.qtd));if(n<=0)return;put("lotes",id,{...l,status:"pronto",qtd:n,dataProducao:d.dataProducao||hoje(),dataValidade:d.dataValidade||addD(d.dataProducao||hoje(),num(S.config.validadeDias)||30)});sheetLV(id)},
+  fEnv:()=>{const l=S.lotes[id],n=Math.round(num(d.qtd));if(n<=0)return;const de=d.dataProducao||hoje();put("lotes",id,{...l,status:"carbonatando",qtd:n,dataProducao:de,prontoEm:addD(de,num(S.config.carbonatacaoDias)||4),dataValidade:d.dataValidade||addD(d.dataProducao||hoje(),num(S.config.validadeDias)||30)});sheetLV(id)},
+  fGel:()=>{const l=S.lotes[id];put("lotes",id,{...l,status:"pronto",geladeiraEm:d.data||hoje()});sheetLV(id)},
   fE:()=>{const n=Math.round(num(d.qtd)),s=saldoLote(d.loteId),m=$("#eMsg");if(n<=0){m.textContent="Informe a quantidade.";return}if(n>s){m.textContent=`Esse lote só tem ${s} garrafa(s) em estoque.`;return}
     put("entregas",id,{loteId:d.loteId,clienteId:d.clienteId,qtd:n,precoUnit:num(d.precoUnit),data:d.data,trocaEm:d.trocaEm||addD(d.data,num(S.config.trocaDias)||15),status:"gondola",recebimentos:[]});
     const c=S.clientes[d.clienteId];if(c&&!num(c.precoRepasse)&&num(d.precoUnit))put("clientes",c.id,{...c,precoRepasse:num(d.precoUnit)});close();location.hash="consignado"},
