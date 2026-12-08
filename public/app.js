@@ -294,7 +294,7 @@ function vForn(){const fs=sorted(S.fornecedores);
     ${f.contato||tel?`<div class="li"><span>Contato</span><span>${esc(f.contato||"")} ${tel?`<a href="https://wa.me/${tel.length<=11?"55":""}${tel}">${esc(f.telefone)}</a>`:""}</span></div>`:""}
     ${f.pedidoMin?`<div class="li"><span>Pedido mínimo</span><span>${esc(f.pedidoMin)}</span></div>`:""}
     ${f.obs?`<p class="hint">${esc(f.obs)}</p>`:""}</div>`}).join(""):`<div class="card"><p>Nenhum fornecedor ainda.</p></div>`)}
-function vLogin(){return `<div class="card" style="text-align:center;padding:28px 18px"><img src="/marca.svg" alt="" style="height:150px;margin:0 auto 10px;display:block"><h2 style="font-size:34px;margin-bottom:8px">Olá!</h2><p>Entre com a sua conta Google para ver e registrar a produção.</p>${authErr?`<div class="warn">${esc(authErr)}</div>`:""}<button class="btn hib" style="width:100%;margin-top:6px" data-a="login">Entrar com Google</button></div>`}
+function vLogin(){return `<div class="card" style="text-align:center;padding:28px 18px"><img src="/marca.svg" alt="" style="height:150px;margin:0 auto 10px;display:block"><h2 style="font-size:34px;margin-bottom:8px">Olá!</h2><p>Entre com a sua conta Google para ver e registrar a produção.</p>${authErr?`<div class="warn">${esc(authErr)}</div>`:""}<button class="btn hib" style="width:100%;margin-top:6px" data-a="login">Entrar com Google</button>${user?`<button class="btn alt" style="width:100%;margin-top:8px" data-a="logout">Sair desta conta</button>`:""}</div>`}
 
 const VIEWS={inicio:vInicio,agenda:vAgenda,pedidos:vPedidos,entregas:vEntregas,producao:vProducao,lotes:vLotes,estoque:vEstoque,clientes:vClientes,consignado:vConsignado,financeiro:vFinanceiro,receitas:vReceitas,insumos:vInsumos,precos:vPrecos,fornecedores:vForn,mais:vMais};
 function render(){const needLogin=hasFB()&&(!user||authErr);const v=needLogin?vLogin:VIEWS[tab]||vInicio;
@@ -596,7 +596,7 @@ if(hasFB()){
     try{await firebase.auth().signInWithPopup(prov)}
     catch(e){if(e&&(e.code==="auth/popup-blocked"||e.code==="auth/operation-not-supported-in-this-environment")){try{await firebase.auth().signInWithRedirect(prov)}catch(e2){authErr=e2.message;render()}}
       else if(e&&e.code!=="auth/popup-closed-by-user"&&e.code!=="auth/cancelled-popup-request"){authErr="Não consegui entrar: "+(e.message||e.code);render()}}};
-  window.__logout=()=>{stopSubs();firebase.auth().signOut();close()};
+  window.__logout=()=>{stopSubs();authErr="";firebase.auth().signOut();if(ov.classList.contains("open"))close()};
   firebase.initializeApp(cfg);const fdb=firebase.firestore();
   try{fdb.enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}
   firebase.auth().getRedirectResult().catch(e=>{authErr=e.message;render()});
