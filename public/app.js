@@ -28,7 +28,7 @@ config:{markup:2,reserva:5,margem:30,validadeDias:30,trocaDias:15}};
 SEED.config={markup:2,reserva:5,margem:30,validadeDias:30,trocaDias:15,envaseDias:7};
 const COLS=["insumos","receitas","fornecedores","config","lotes","clientes","entregas","pedidos","despesas","lembretes"];
 const S={config:{...SEED.config}};COLS.forEach(c=>{if(c!=="config")S[c]={}});
-let user=null,unsubs=[],authErr="";
+let user=null,unsubs=[],authErr="",seeding=false;
 const cfg=window.FIREBASE_CONFIG;
 const hasFB=()=>!!(window.firebase&&cfg&&cfg.apiKey&&!String(cfg.apiKey).startsWith("COLE"));
 
@@ -588,6 +588,7 @@ function subscribe(){stopSubs();flash("Sincronizando…");
       if(col==="config"){const g=snap.docs.find(d=>d.id==="geral");if(g)S.config={...SEED.config,...g.data()}}
       else{const o={};snap.docs.forEach(d=>o[d.id]={...d.data(),id:d.id});S[col]=o}
       if(!snap.metadata||!snap.metadata.fromCache)loaded[col]=true;
+      if(hasFB()&&!seeding&&loaded.insumos&&loaded.receitas&&!Object.keys(S.insumos).length&&!Object.keys(S.receitas).length){seeding=true;seedDb();return}
       flash(snap.metadata&&snap.metadata.fromCache&&hasFB()?"Sem internet · salvo":"Sincronizado");if(!ov.classList.contains("open"))render()},
     err=>{if(err&&err.code==="permission-denied"&&hasFB()){authErr="O e-mail "+(user&&user.email||"")+" não tem acesso a estes dados. Peça ao Arthur para liberar.";flash("Sem acesso");render()}else flash("Erro de conexão")});
     if(typeof u==="function")unsubs.push(u)})}
