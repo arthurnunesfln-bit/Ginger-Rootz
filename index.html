@@ -1,19 +1,170 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="pt-BR">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#D98C2B" />
-    <title>Ginger Assistant</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ginger Rootz</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#fee192">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ginger Rootz">
+<meta name="claude:search" content="App de celular para gestão da produção de uma bebida fermentada de gengibre: calcula quanto preparar de cada base e quanto comprar para um número de garrafas, mostra a ficha técnica e o custo de cada receita, a lista de insumos com preços, a formação do preço de venda e o CMV, pedidos e entregas, clientes e pontos de venda em consignação, lotes com validade, estoque de garrafas e insumos, financeiro com despesas e a receber, agenda e fornecedores. Visual de rótulo em amarelo manteiga com ilustração em traço preto e letras manuscritas, barra de abas embaixo como um app nativo. Também conhecido como ficha técnica, controle de custos ou calculadora de produção.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Caveat+Brush&family=Montserrat:wght@400;500;600;700&family=Patrick+Hand+SC&display=swap" rel="stylesheet">
+<style>
+/* VOICE: Ginger Rootz label — handmade, light, a little playful
+   IDEA: the bottle label itself: butter-yellow paper, black ink line drawing
+   PICTURE: the label's kid-on-ginger drawing in the top band; the live "how much to make" result huge below it
+   COLOUR+TYPE: label yellow #FEE192 + ink #020305 + white; one rust red only for late/expired. Caveat Brush titles, Patrick Hand SC labels, Montserrat body
+   LAYOUT: phone app — yellow label band on top, one column of cards, bottom tab bar */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#14130f);--card:light-dark(#fff8e3,#23211a);--ink:light-dark(#020305,#fbf3da);--mute:light-dark(#5e5a4c,#b9b29b);--line:light-dark(#efe4c2,#39352a);--gold:#fee192;--gold-ink:#020305;--hib:light-dark(#020305,#fee192);--alert:#c2412a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Montserrat,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+h1,h2,h3{margin:0;line-height:1.1;text-wrap:balance;font-family:"Caveat Brush",Montserrat,cursive;font-weight:400}
+.hand{font-family:"Patrick Hand SC",Montserrat,cursive;letter-spacing:.08em}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--hib);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--gold);color:var(--gold-ink);padding:calc(14px + env(safe-area-inset-top)) max(4vw,16px) 18px;padding-left:max(4vw,16px,env(safe-area-inset-left))}
+.top .row{display:flex;align-items:center;gap:10px;justify-content:space-between;max-width:760px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:12px}
+.brand img{height:74px;width:auto;display:block}
+.brand span{font-size:12px;letter-spacing:.2em;font-weight:500;line-height:1.5}
+.chip{font-size:13px;padding:4px 10px;border-radius:99px;background:rgba(29,26,21,.12);white-space:nowrap}
+.top h1{font-size:clamp(34px,9vw,46px);max-width:760px;margin:10px auto 0}
+.top{border-radius:0 0 28px 28px}
+main{max-width:760px;margin:0 auto;padding:16px max(4vw,16px)}
+</style>
+<header class="top">
+  <div class="row">
+    <div class="brand"><img src="/marca.svg" alt="Ginger Rootz"><span>BEBIDA<br>FERMENTADA<br>DE GENGIBRE</span></div>
+    <button class="chip" id="status" data-a="conta" style="border:0;font:inherit;font-size:13px;color:inherit;min-height:32px">Carregando…</button>
+  </div>
+  <h1 id="title">Início</h1>
+</header>
+
+<style>
+.card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px}
+.hero{background:var(--gold);color:var(--gold-ink);border-radius:22px;padding:16px 16px 20px;margin-bottom:14px}
+.hero label{font-size:14px;font-weight:500}
+.step{display:flex;align-items:center;gap:8px;margin:8px 0 14px}
+.step button{width:52px;height:52px;border-radius:14px;border:0;background:var(--gold-ink);color:var(--gold);font-size:28px;font-weight:800}
+.step input{width:100%;height:64px;border-radius:14px;border:2px solid var(--gold-ink);text-align:center;font-size:40px;font-weight:700;background:#fff;color:var(--gold-ink)}
+.presets{display:flex;gap:6px;flex-wrap:wrap}
+.presets button{border:0;border-radius:99px;padding:10px 14px;min-height:44px;background:rgba(29,26,21,.1);color:var(--gold-ink);font-weight:500}
+.presets button.on{background:var(--gold-ink);color:var(--gold)}
+.big{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px}
+.big div{flex:1 1 130px}
+.big b{display:block;font-family:"Caveat Brush",cursive;font-weight:400;font-size:clamp(40px,12vw,60px);line-height:1}
+.big span{font-size:14px}
+select.prod{width:100%;min-height:48px;border-radius:12px;border:0;padding:0 12px;background:rgba(255,255,255,.55);color:var(--gold-ink);font-weight:700;margin-top:6px}
+.lbl{font-family:"Patrick Hand SC",Montserrat,cursive;letter-spacing:.1em;font-size:16px;color:var(--ink);margin:20px 0 8px}
+.li{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.li:last-child{border-bottom:0}
+.li small{display:block;color:var(--mute);font-size:13px}
+.n{background:var(--gold);color:var(--gold-ink);border:1.5px solid var(--gold-ink);border-radius:99px;width:26px;height:26px;display:inline-grid;place-items:center;font-size:14px;font-weight:700;flex:none}
+.sh{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.sh h3{font-size:24px}
+.tot{display:flex;justify-content:space-between;font-weight:700;font-size:18px;padding-top:10px}
+</style>
+<main id="view" aria-live="polite"></main>
+
+<style>
+.tabs{position:fixed;inset:auto 0 0 0;background:var(--bg);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:4px 4px calc(4px + env(safe-area-inset-bottom));z-index:5}
+.tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 2px;min-height:56px;color:var(--mute);text-decoration:none;font-size:12px;font-weight:500;border-radius:12px}
+.tabs a svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tabs a.on{color:var(--gold-ink);background:var(--gold)}
+</style>
+<nav class="tabs" id="tabs">
+  <a href="#inicio" data-t="inicio"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10M10 20v-6h4v6"/></svg>Início</a>
+  <a href="#pedidos" data-t="pedidos"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>Pedidos</a>
+  <a href="#producao" data-t="producao"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7 15h10"/></svg>Produção</a>
+  <a href="#clientes" data-t="clientes"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c.6-3.4 3-5.5 6-5.5s5.4 2.1 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.6c2.6.1 4.4 2 5 5"/></svg>Clientes</a>
+  <a href="#mais" data-t="mais"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>Mais</a>
+</nav>
+
+<style>
+.ov{position:fixed;inset:0;background:rgba(10,8,5,.5);display:none;z-index:10;align-items:flex-end;justify-content:center}
+.ov.open{display:flex}
+.sheet{background:var(--bg);width:100%;max-width:760px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:20px max(4vw,16px) calc(20px + env(safe-area-inset-bottom));animation:up .2s ease-out}
+@keyframes up{from{transform:translateY(30px);opacity:.5}}
+.sheet h2{font-size:32px;margin-bottom:14px}
+.f{display:block;margin-bottom:12px}
+.f>span{display:block;font-size:13px;color:var(--mute);margin-bottom:4px;font-weight:500}
+.f input,.f select,.f textarea,.ir input,.ir select{width:100%;min-height:46px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--card);font-size:16px}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ir{display:grid;grid-template-columns:minmax(0,1fr) 90px 44px;gap:6px;margin-bottom:6px;align-items:center}
+.btn{border:0;border-radius:12px;min-height:48px;padding:0 18px;font-weight:700;background:var(--ink);color:var(--bg)}
+.btn.alt{background:var(--card);color:var(--ink)}
+.btn.hib{background:var(--gold-ink);color:var(--gold)}:root[data-theme=dark] .btn.hib{background:var(--gold);color:var(--gold-ink)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .btn.hib{background:var(--gold);color:var(--gold-ink)}}
+.btn.x{width:44px;padding:0;background:var(--card);color:var(--ink);font-size:20px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.acts .btn{flex:1 1 auto}
+.hint{font-size:13px;color:var(--mute)}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:var(--card);color:var(--mute);margin-left:6px;font-weight:500}
+.row-b{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;background:var(--card);border:0;border-radius:14px;padding:14px 16px;margin-bottom:8px;min-height:56px}
+.row-b b{font-weight:700}
+.row-b small{display:block;color:var(--mute);font-size:13px}
+.search{width:100%;min-height:46px;border:1px solid var(--line);border-radius:12px;padding:0 14px;background:var(--bg);font-size:16px;margin-bottom:12px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:13px;color:var(--mute);font-weight:500}
+td.r,th.r{text-align:right}
+.fab{display:flex;gap:8px;margin-bottom:14px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--card);border-radius:12px;padding:4px;margin-bottom:14px}
+.seg a{text-align:center;padding:10px 4px;border-radius:9px;text-decoration:none;color:var(--mute);font-weight:500;min-height:44px}
+.seg a.on{background:var(--bg);color:var(--ink);font-weight:700}
+.bd{display:inline-block;font-size:13px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap;background:var(--line);color:var(--ink)}
+.bd.late{background:var(--alert);color:#fff}.bd.soon{background:var(--gold);color:var(--gold-ink)}.bd.ok{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.links{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.links a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:12px;background:var(--gold);color:var(--gold-ink);font-weight:700;text-decoration:none}
+.kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0 14px}
+.kv div{background:var(--card);border-radius:12px;padding:10px 12px}.kv small{display:block;color:var(--mute);font-size:13px}.kv b{font-size:18px}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.kpis div{background:rgba(255,255,255,.6);border-radius:14px;padding:10px 12px}
+.kpis small{display:block;font-size:12px}.kpis b{font-size:19px;font-weight:700;white-space:nowrap}.kpis i{font-style:normal;font-weight:500;font-size:13px}
+.neg{color:var(--alert)!important}.pos{color:light-dark(#2f6b2a,#9ad18f)}
+.hero .neg{color:#a3311b!important}
+.bars .bar{display:grid;grid-template-columns:4.6em minmax(0,1fr) 6.4em;align-items:center;gap:8px;padding:5px 0;font-size:14px}
+.bars .bar i{display:block;height:14px;border-radius:7px;background:var(--gold);box-shadow:inset 0 0 0 1.5px var(--ink);min-width:2px}
+.bars .bar b{text-align:right;font-weight:600}.bars .bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.chips button{border:1.5px solid var(--ink);background:transparent;border-radius:99px;padding:8px 14px;min-height:40px;font-weight:600}
+.chips button.on{background:var(--ink);color:var(--bg)}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:6px 0 14px}
+.steps button{border:1.5px solid var(--ink);background:transparent;border-radius:10px;padding:8px 2px;min-height:48px;font-size:12px;font-weight:600;line-height:1.2}
+.steps button.done{background:var(--card);color:var(--mute);border-color:var(--line)}.steps button.on{background:var(--gold);color:var(--gold-ink)}
+.ir3{display:grid;grid-template-columns:minmax(0,1fr) 64px 78px 44px;gap:6px;margin-bottom:6px;align-items:center}
+.ir3 input,.ir3 select,.inp{width:100%;min-height:46px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);font-size:16px}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px;margin-bottom:10px;font-size:15px}.chk input{width:22px;height:22px;accent-color:var(--ink)}
+.linkbtn{background:none;border:0;padding:4px 0 12px;color:var(--ink);text-decoration:underline;font-size:14px;min-height:32px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
+.tile{display:block;background:var(--gold);color:var(--gold-ink);border-radius:18px;padding:18px 16px;text-decoration:none;min-height:96px}
+.tile b{font-family:"Caveat Brush",cursive;font-weight:400;font-size:28px;display:block;line-height:1.1}.tile small{font-size:13px}
+.monthnav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}.monthnav b{font-size:17px}
+.big2{font-size:24px}
+.dual{gap:12px}@media(max-width:600px){.dual{grid-template-columns:minmax(0,1fr)}}
+[hidden]{display:none!important}
+.warn{background:light-dark(#fbe3dc,#3a1a12);color:var(--ink);border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:12px}
+</style>
+<div class="ov" id="ov"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="/firebase-config.js"></script>
+<script src="/app.js"></script>
+</body>
 </html>
